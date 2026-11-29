@@ -21,7 +21,7 @@ def test_settings_defaults(monkeypatch) -> None:
     assert settings.groq_model == "llama-3.3-70b-versatile"
     assert settings.pinecone_index_name == "finagent-filings"
     assert settings.langchain_project == "finagent-mlops"
-    assert settings.embedding_model == "llama-text-embed-v2"
+    assert settings.embedding_model == "BAAI/bge-small-en-v1.5"
 
 
 def test_settings_env_overrides(monkeypatch) -> None:
