@@ -168,3 +168,73 @@ def test_agent_handles_empty_retrieval() -> None:
     assert result["answer"]
     assert result["citations"] == []
     assert "could not find relevant" in result["answer"].lower()
+
+
+def test_agent_auto_ingests_missing_ticker_and_caches_attempt() -> None:
+    """Empty retrieval for a ticker should trigger one auto-ingest and re-query."""
+    plan = QueryPlan(
+        intent="single_document",
+        targets=[QueryTarget(ticker="AAPL", year=2025, document_type="10-K")],
+    )
+
+    class AutoIngestStore(FakeStore):
+        def __init__(self) -> None:
+            super().__init__([])
+
+    store = AutoIngestStore()
+    ingest_calls: list[dict[str, Any]] = []
+
+    def fake_ingest(**kwargs: Any) -> list[dict[str, Any]]:
+        ingest_calls.append(kwargs)
+        store.documents = [
+            {
+                "id": "aapl-1",
+                "score": 0.92,
+                "text": "Apple Services revenue grew 14% in 2025.",
+                "metadata": {
+                    "company_ticker": "AAPL",
+                    "year": 2025,
+                    "document_type": "10-K",
+                    "section": "MD&A",
+                },
+            }
+        ]
+        return [{"ticker": "AAPL", "upserted_count": 1}]
+
+    agent = build_agent(
+        settings=Settings(_env_file=None),
+        store=store,
+        planner=FakePlanner(plan),
+        answer_llm=FakeAnswerLLM(),
+        ingest_fn=fake_ingest,
+    )
+
+    result = agent.invoke({"query": "What was Apple's Services revenue in 2025?"})
+    assert len(ingest_calls) == 1
+    assert ingest_calls[0]["ticker"] == "AAPL"
+    assert ingest_calls[0]["form_types"] == ("10-K",)
+    assert len(store.calls) == 2
+    assert "AAPL | 2025 | 10-K | MD&A" in result["citations"]
+
+
+def test_agent_auto_ingest_failure_falls_back_gracefully() -> None:
+    """If auto-ingestion raises, the agent should still return a clean fallback."""
+    plan = QueryPlan(
+        intent="single_document",
+        targets=[QueryTarget(ticker="NVDA", year=2025)],
+    )
+
+    def failing_ingest(**kwargs: Any) -> list[Any]:
+        raise RuntimeError("SEC EDGAR unavailable")
+
+    agent = build_agent(
+        settings=Settings(_env_file=None),
+        store=FakeStore([]),
+        planner=FakePlanner(plan),
+        answer_llm=FakeAnswerLLM(),
+        ingest_fn=failing_ingest,
+    )
+
+    result = agent.invoke({"query": "What was NVIDIA's revenue in 2025?"})
+    assert result["citations"] == []
+    assert "could not find relevant" in result["answer"].lower()

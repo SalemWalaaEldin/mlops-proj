@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -21,6 +23,9 @@ from src.config import (
     get_settings,
 )
 from src.indexing.pinecone_store import PineconeVectorStore
+from src.ingestion.pipeline import ingest_from_edgar
+
+logger = logging.getLogger(__name__)
 
 
 def _message_text(message: Any) -> str:
@@ -59,6 +64,8 @@ def build_agent(
     store: PineconeVectorStore | None = None,
     planner: Any | None = None,
     answer_llm: Any | None = None,
+    auto_ingest: bool = True,
+    ingest_fn: Callable[..., list[Any]] | None = None,
 ):
     """Build and compile the financial analysis LangGraph workflow."""
 
@@ -83,6 +90,11 @@ def build_agent(
             answer_llm = llm
 
     vector_store = store or PineconeVectorStore(settings=cfg)
+    can_auto_ingest = auto_ingest and (
+        ingest_fn is not None or isinstance(vector_store, PineconeVectorStore)
+    )
+    edgar_ingest = ingest_fn or ingest_from_edgar
+    attempted_ingestions: set[tuple[str, str]] = set()
 
     def plan_query(state: AgentState) -> dict[str, Any]:
         """Understand the question and extract its financial targets."""
@@ -133,6 +145,35 @@ def build_agent(
                 top_k=5,
                 filters=filters or None,
             )
+
+            if not matches and can_auto_ingest and target.get("ticker"):
+                ticker = str(target["ticker"]).upper()
+                doc_type = str(target.get("document_type") or "10-K").upper()
+                key = (ticker, doc_type)
+                if key not in attempted_ingestions:
+                    attempted_ingestions.add(key)
+                    try:
+                        logger.info("Auto-ingesting %s (%s) from SEC EDGAR.", ticker, doc_type)
+                        ingested = edgar_ingest(
+                            ticker=ticker,
+                            form_types=(doc_type,),
+                            limit=2,
+                            store=vector_store,
+                            settings=cfg,
+                        )
+                        if ingested:
+                            matches = vector_store.query(
+                                query_text=state["query"],
+                                top_k=5,
+                                filters=filters or None,
+                            )
+                    except Exception:
+                        logger.warning(
+                            "Auto-ingestion failed for %s (%s); continuing without it.",
+                            ticker,
+                            doc_type,
+                            exc_info=True,
+                        )
 
             for match in matches:
                 document_id = str(match.get("id", ""))

@@ -1,6 +1,7 @@
 
 """FastAPI backend for the FinAgent MLOps application."""
 
+import logging
 from dataclasses import asdict, is_dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -21,6 +22,8 @@ from src.agent.graph import build_agent
 from src.config import Settings, get_settings
 from src.indexing.pinecone_store import PineconeVectorStore
 from src.ingestion.pipeline import ingest_from_edgar, ingest_local_file
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="FinAgent MLOps API",
@@ -114,6 +117,7 @@ def query_agent(
         )
 
     except Exception as exc:
+        logger.exception("Financial analysis failed")
         raise HTTPException(
             status_code=500,
             detail="Financial analysis failed. Check the backend logs.",
@@ -207,6 +211,7 @@ def ingest_documents(
         raise
 
     except Exception as exc:
+        logger.exception("Document ingestion failed")
         raise HTTPException(
             status_code=500,
             detail="Document ingestion failed. Check the backend logs.",

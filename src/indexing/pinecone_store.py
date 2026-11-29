@@ -35,7 +35,12 @@ class HuggingFaceEmbedder:
             from sentence_transformers import SentenceTransformer
 
             self._model = SentenceTransformer(self.model_name)
-            self._dimension = int(self._model.get_sentence_embedding_dimension())
+            dim_fn = getattr(
+                self._model,
+                "get_embedding_dimension",
+                self._model.get_sentence_embedding_dimension,
+            )
+            self._dimension = int(dim_fn())
         return self._model
 
     @property

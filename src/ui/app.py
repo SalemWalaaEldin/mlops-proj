@@ -264,7 +264,7 @@ with analysis_tab:
                         json={
                             "question": question.strip(),
                         },
-                        timeout=180,
+                        timeout=600,
                     )
 
                     if response.ok:
