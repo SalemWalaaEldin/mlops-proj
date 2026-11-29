@@ -22,7 +22,6 @@ from src.config import Settings, get_settings
 from src.indexing.pinecone_store import PineconeVectorStore
 from src.ingestion.pipeline import ingest_from_edgar, ingest_local_file
 
-
 app = FastAPI(
     title="FinAgent MLOps API",
     description="Financial document analysis and comparison API.",
