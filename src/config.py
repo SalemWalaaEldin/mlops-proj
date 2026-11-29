@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     pinecone_index_name: str = "finagent-filings"
     pinecone_cloud: str = "aws"
     pinecone_region: str = "us-east-1"
-    embedding_model: str = "llama-text-embed-v2"
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
 
     # Observability (LangSmith)
     langchain_tracing_v2: bool = True
