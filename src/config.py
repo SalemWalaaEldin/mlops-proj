@@ -19,7 +19,7 @@ class Settings(BaseSettings):
 
     # LLM (Groq Cloud API)
     groq_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "openai/gpt-oss-120b"
 
     # Vector DB (Pinecone) & Embeddings
     pinecone_api_key: str = ""

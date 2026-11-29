@@ -18,7 +18,7 @@ def test_settings_defaults(monkeypatch) -> None:
         monkeypatch.delenv(key, raising=False)
 
     settings = Settings(_env_file=None)
-    assert settings.groq_model == "llama-3.3-70b-versatile"
+    assert settings.groq_model == "openai/gpt-oss-120b"
     assert settings.pinecone_index_name == "finagent-filings"
     assert settings.langchain_project == "finagent-mlops"
     assert settings.embedding_model == "BAAI/bge-small-en-v1.5"
