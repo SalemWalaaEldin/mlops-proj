@@ -21,4 +21,4 @@
 - **Linter:** `.\.venv\Scripts\ruff.exe check src/ tests/` — **All checks passed!**
 
 ## Next Step
-Ready to start **Phase 3: LangGraph Agent (`ChatGroq` + Pinecone metadata-filtered retrieval + inline citations + LangSmith tracing)** when you give the go-ahead.
+**Phase 3: LangGraph Agent (`ChatGroq` + Pinecone metadata-filtered retrieval + inline citations + LangSmith tracing)**
