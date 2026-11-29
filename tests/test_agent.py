@@ -238,3 +238,94 @@ def test_agent_auto_ingest_failure_falls_back_gracefully() -> None:
     result = agent.invoke({"query": "What was NVIDIA's revenue in 2025?"})
     assert result["citations"] == []
     assert "could not find relevant" in result["answer"].lower()
+
+
+def test_agent_uses_xbrl_fast_path_for_numeric_queries() -> None:
+    """Numeric queries on missing tickers should return XBRL facts without blocking."""
+    plan = QueryPlan(
+        intent="single_document",
+        targets=[QueryTarget(ticker="NVDA", year=2025, document_type="10-K")],
+    )
+    xbrl_calls: list[str] = []
+    bg_calls: list[str] = []
+
+    def fake_xbrl(
+        ticker: str,
+        year: int | None,
+        document_type: str,
+        settings: Settings,
+    ) -> list[dict[str, Any]]:
+        xbrl_calls.append(ticker)
+        return [
+            {
+                "id": "xbrl_NVDA_2025_10-K",
+                "score": 1.0,
+                "text": "| Total Revenue | $130.50B |",
+                "metadata": {
+                    "company_ticker": "NVDA",
+                    "year": 2025,
+                    "document_type": "10-K",
+                    "section": "SEC XBRL Financial Facts",
+                },
+            }
+        ]
+
+    def fake_ingest(**kwargs: Any) -> list[Any]:
+        bg_calls.append(kwargs["ticker"])
+        return []
+
+    agent = build_agent(
+        settings=Settings(_env_file=None),
+        store=FakeStore([]),
+        planner=FakePlanner(plan),
+        answer_llm=FakeAnswerLLM(),
+        xbrl_fn=fake_xbrl,
+        ingest_fn=fake_ingest,
+        background_ingest=False,
+    )
+
+    result = agent.invoke({"query": "What was NVIDIA's total revenue in 2025?"})
+    assert xbrl_calls == ["NVDA"]
+    assert bg_calls == []
+    assert "NVDA | 2025 | 10-K | SEC XBRL Financial Facts" in result["citations"]
+
+
+def test_agent_runs_full_ingest_for_narrative_queries_even_with_xbrl() -> None:
+    """Qualitative queries (e.g. risk factors) should still run full EDGAR ingestion."""
+    plan = QueryPlan(
+        intent="single_document",
+        targets=[QueryTarget(ticker="NVDA", year=2025, document_type="10-K")],
+    )
+    ingest_calls: list[str] = []
+
+    def fake_xbrl(**kwargs: Any) -> list[dict[str, Any]]:
+        return [
+            {
+                "id": "xbrl_NVDA_2025_10-K",
+                "score": 1.0,
+                "text": "| Total Revenue | $130.50B |",
+                "metadata": {
+                    "company_ticker": "NVDA",
+                    "year": 2025,
+                    "document_type": "10-K",
+                    "section": "SEC XBRL Financial Facts",
+                },
+            }
+        ]
+
+    def fake_ingest(**kwargs: Any) -> list[dict[str, Any]]:
+        ingest_calls.append(kwargs["ticker"])
+        return [{"ticker": "NVDA", "upserted_count": 1}]
+
+    agent = build_agent(
+        settings=Settings(_env_file=None),
+        store=FakeStore([]),
+        planner=FakePlanner(plan),
+        answer_llm=FakeAnswerLLM(),
+        xbrl_fn=fake_xbrl,
+        ingest_fn=fake_ingest,
+    )
+
+    result = agent.invoke({"query": "What were NVIDIA's key risk factors in 2025?"})
+    assert ingest_calls == ["NVDA"]
+    assert "NVDA | 2025 | 10-K | SEC XBRL Financial Facts" in result["citations"]

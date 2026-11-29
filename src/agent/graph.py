@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -23,9 +24,48 @@ from src.config import (
     get_settings,
 )
 from src.indexing.pinecone_store import PineconeVectorStore
+from src.ingestion.edgar_client import EdgarClient, extract_xbrl_documents
 from src.ingestion.pipeline import ingest_from_edgar
 
 logger = logging.getLogger(__name__)
+
+_NARRATIVE_KEYWORDS = (
+    "risk",
+    "md&a",
+    "management",
+    "discussion",
+    "strategy",
+    "outlook",
+    "lawsuit",
+    "litigation",
+    "competit",
+    "segment",
+    "guidance",
+    "footnote",
+)
+
+
+def _needs_narrative_text(query: str) -> bool:
+    """Return True if the question likely requires qualitative 10-K/10-Q prose."""
+    lowered = query.lower()
+    return any(keyword in lowered for keyword in _NARRATIVE_KEYWORDS)
+
+
+def _default_fetch_xbrl(
+    ticker: str,
+    year: int | None,
+    document_type: str,
+    settings: Settings,
+) -> list[dict[str, Any]]:
+    """Fetch official SEC XBRL companyfacts summaries for a ticker."""
+    with EdgarClient(user_agent=settings.sec_user_agent) as edgar:
+        facts = edgar.get_company_facts(ticker)
+    return extract_xbrl_documents(
+        facts_json=facts,
+        ticker=ticker,
+        year=year,
+        document_type=document_type,
+    )
 
 
 def _message_text(message: Any) -> str:
@@ -66,6 +106,8 @@ def build_agent(
     answer_llm: Any | None = None,
     auto_ingest: bool = True,
     ingest_fn: Callable[..., list[Any]] | None = None,
+    xbrl_fn: Callable[..., list[dict[str, Any]]] | None = None,
+    background_ingest: bool = True,
 ):
     """Build and compile the financial analysis LangGraph workflow."""
 
@@ -93,7 +135,9 @@ def build_agent(
     can_auto_ingest = auto_ingest and (
         ingest_fn is not None or isinstance(vector_store, PineconeVectorStore)
     )
+    can_xbrl = xbrl_fn is not None or isinstance(vector_store, PineconeVectorStore)
     edgar_ingest = ingest_fn or ingest_from_edgar
+    xbrl_fetcher = xbrl_fn or _default_fetch_xbrl
     attempted_ingestions: set[tuple[str, str]] = set()
 
     def plan_query(state: AgentState) -> dict[str, Any]:
@@ -146,11 +190,55 @@ def build_agent(
                 filters=filters or None,
             )
 
-            if not matches and can_auto_ingest and target.get("ticker"):
+            if not matches and target.get("ticker"):
                 ticker = str(target["ticker"]).upper()
                 doc_type = str(target.get("document_type") or "10-K").upper()
                 key = (ticker, doc_type)
-                if key not in attempted_ingestions:
+
+                xbrl_docs: list[dict[str, Any]] = []
+                if can_xbrl:
+                    try:
+                        xbrl_docs = xbrl_fetcher(
+                            ticker=ticker,
+                            year=target.get("year"),
+                            document_type=doc_type,
+                            settings=cfg,
+                        )
+                    except Exception:
+                        logger.warning(
+                            "XBRL lookup failed for %s (%s); falling back to EDGAR ingestion.",
+                            ticker,
+                            doc_type,
+                            exc_info=True,
+                        )
+
+                if xbrl_docs and not _needs_narrative_text(state["query"]):
+                    matches = xbrl_docs
+                    if can_auto_ingest and background_ingest and key not in attempted_ingestions:
+                        attempted_ingestions.add(key)
+
+                        def _bg_ingest(
+                            t: str = ticker,
+                            dt: str = doc_type,
+                        ) -> None:
+                            try:
+                                edgar_ingest(
+                                    ticker=t,
+                                    form_types=(dt,),
+                                    limit=2,
+                                    store=vector_store,
+                                    settings=cfg,
+                                )
+                            except Exception:
+                                logger.warning(
+                                    "Background ingestion failed for %s (%s).",
+                                    t,
+                                    dt,
+                                    exc_info=True,
+                                )
+
+                        threading.Thread(target=_bg_ingest, daemon=True).start()
+                elif can_auto_ingest and key not in attempted_ingestions:
                     attempted_ingestions.add(key)
                     try:
                         logger.info("Auto-ingesting %s (%s) from SEC EDGAR.", ticker, doc_type)
@@ -174,6 +262,10 @@ def build_agent(
                             doc_type,
                             exc_info=True,
                         )
+                    if xbrl_docs:
+                        matches = [*xbrl_docs, *matches]
+                elif xbrl_docs:
+                    matches = xbrl_docs
 
             for match in matches:
                 document_id = str(match.get("id", ""))

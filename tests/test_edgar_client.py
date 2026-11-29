@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from src.ingestion.edgar_client import EdgarClient
+from src.ingestion.edgar_client import EdgarClient, extract_xbrl_documents
 
 
 def _mock_transport() -> httpx.MockTransport:
@@ -68,3 +68,71 @@ def test_lookup_list_and_download_filing(tmp_path: Path) -> None:
         saved_path = edgar.download_filing(filings[0], output_dir=tmp_path)
         assert saved_path.exists()
         assert "Microsoft 10-K" in saved_path.read_text(encoding="utf-8")
+
+
+def test_get_company_facts_and_extract_xbrl_documents() -> None:
+    """XBRL companyfacts should extract clean annual Markdown tables with citations."""
+    sample_facts = {
+        "cik": 1318605,
+        "entityName": "Tesla, Inc.",
+        "facts": {
+            "us-gaap": {
+                "RevenueFromContractWithCustomerExcludingAssessedTax": {
+                    "units": {
+                        "USD": [
+                            {
+                                "val": 97690000000,
+                                "form": "10-K",
+                                "fp": "FY",
+                                "end": "2024-12-31",
+                                "filed": "2025-01-30",
+                            },
+                            {
+                                "val": 25184000000,
+                                "form": "10-Q",
+                                "fp": "Q1",
+                                "end": "2024-03-31",
+                                "filed": "2024-04-24",
+                            },
+                        ]
+                    }
+                },
+                "NetIncomeLoss": {
+                    "units": {
+                        "USD": [
+                            {
+                                "val": 7153000000,
+                                "form": "10-K",
+                                "fp": "FY",
+                                "end": "2024-12-31",
+                                "filed": "2025-01-30",
+                            }
+                        ]
+                    }
+                },
+            }
+        },
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("company_tickers.json"):
+            return httpx.Response(200, json={"0": {"cik_str": 1318605, "ticker": "TSLA"}})
+        if "CIK0001318605.json" in url:
+            return httpx.Response(200, json=sample_facts)
+        return httpx.Response(404)
+
+    with EdgarClient(
+        user_agent="FinAgentTest test@example.com",
+        min_request_interval=0.0,
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    ) as edgar:
+        facts = edgar.get_company_facts("tsla")
+
+    docs = extract_xbrl_documents(facts, ticker="TSLA", year=2024, document_type="10-K")
+    assert len(docs) == 1
+    assert docs[0]["metadata"]["company_ticker"] == "TSLA"
+    assert docs[0]["metadata"]["section"] == "SEC XBRL Financial Facts"
+    assert "$97.69B" in docs[0]["text"]
+    assert "$7.15B" in docs[0]["text"]
+    assert "2024-03-31" not in docs[0]["text"]
