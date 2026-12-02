@@ -85,11 +85,9 @@ python -m compileall src tests
 
 ## Environment Variables
 
-Copy `.env.example` to `.env` and configure:
+configure:
 - GROQ_API_KEY
 - GROQ_MODEL
 - PINECONE_API_KEY
 - LANGCHAIN_API_KEY
 - SEC_USER_AGENT
-
-Never commit `.env` or expose API credentials.
