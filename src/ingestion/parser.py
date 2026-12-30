@@ -41,13 +41,21 @@ def rows_to_markdown_table(rows: list[list[str | None]]) -> str:
 
     col_count = max(len(r) for r in cleaned_rows)
     padded = [r + [""] * (col_count - len(r)) for r in cleaned_rows]
-    header = padded[0]
+
+    # Collapse spacer columns emitted by SEC HTML colspan/empty cells.
+    active_cols = [c for c in range(col_count) if any(row[c] for row in padded)]
+    if not active_cols:
+        return ""
+    compact = [[row[c] for c in active_cols] for row in padded]
+    col_count = len(active_cols)
+
+    header = compact[0]
     separator = ["---"] * col_count
     lines = [
         "| " + " | ".join(header) + " |",
         "| " + " | ".join(separator) + " |",
     ]
-    for row in padded[1:]:
+    for row in compact[1:]:
         lines.append("| " + " | ".join(row) + " |")
     return "\n".join(lines)
 

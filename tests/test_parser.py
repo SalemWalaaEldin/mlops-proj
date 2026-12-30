@@ -33,6 +33,20 @@ def test_parse_html_preserves_tables_and_strips_scripts() -> None:
     assert "| Intelligent Cloud | $96B | $112B |" in parsed.text
 
 
+def test_parse_html_collapses_empty_spacer_columns() -> None:
+    """SEC HTML tables with empty colspan spacer cells should collapse empty columns."""
+    html = """
+    <table>
+      <tr><td></td><th>Metric</th><td></td><th>Total</th><td></td></tr>
+      <tr><td></td><td>Estimated interest payments</td><td></td><td>18,113</td><td></td></tr>
+    </table>
+    """
+    parsed = parse_html(html, source="ko.htm")
+    assert "| Metric | Total |" in parsed.text
+    assert "| Estimated interest payments | 18,113 |" in parsed.text
+    assert "|  |" not in parsed.text
+
+
 def test_parse_pdf_digital_and_ocr_fallback(tmp_path: Path) -> None:
     """PDF parser should extract text and trigger OCR fallback on blank/scanned pages."""
     digital_pdf = tmp_path / "digital.pdf"

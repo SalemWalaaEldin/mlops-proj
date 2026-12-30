@@ -75,156 +75,68 @@ ingestion_tab, analysis_tab = st.tabs(
 with ingestion_tab:
 
     st.header("Ingest financial documents")
+    st.subheader("Download filings from SEC EDGAR")
 
-    sec_tab, upload_tab = st.tabs(
-        ["SEC EDGAR", "Upload Document"]
-    )
+    with st.form("sec_ingestion_form"):
 
-    with sec_tab:
+        ticker = st.text_input(
+            "Company ticker",
+            value="MSFT",
+        )
 
-        st.subheader("Download filings from SEC EDGAR")
+        form_type = st.selectbox(
+            "Filing type",
+            ["10-K", "10-Q"],
+        )
 
-        with st.form("sec_ingestion_form"):
+        limit = st.number_input(
+            "Number of filings",
+            min_value=1,
+            max_value=10,
+            value=3,
+        )
 
-            ticker = st.text_input(
-                "Company ticker",
-                value="MSFT",
-            )
+        sec_submit = st.form_submit_button(
+            "Download and Index"
+        )
 
-            form_type = st.selectbox(
-                "Filing type",
-                ["10-K", "10-Q"],
-            )
+    if sec_submit:
 
-            limit = st.number_input(
-                "Number of filings",
-                min_value=1,
-                max_value=10,
-                value=3,
-            )
+        if not ticker.strip():
+            st.warning("Please enter a company ticker.")
 
-            sec_submit = st.form_submit_button(
-                "Download and Index"
-            )
+        else:
 
-        if sec_submit:
+            with st.spinner(
+                "Downloading, processing and indexing filings..."
+            ):
 
-            if not ticker.strip():
-                st.warning("Please enter a company ticker.")
+                try:
+                    response = requests.post(
+                        f"{API_URL}/ingest",
+                        data={
+                            "ticker": ticker.strip().upper(),
+                            "form_type": form_type,
+                            "limit": int(limit),
+                        },
+                        timeout=600,
+                    )
 
-            else:
+                    if response.ok:
 
-                with st.spinner(
-                    "Downloading, processing and indexing filings..."
-                ):
+                        data = response.json()
 
-                    try:
-                        response = requests.post(
-                            f"{API_URL}/ingest",
-                            data={
-                                "ticker": ticker.strip().upper(),
-                                "form_type": form_type,
-                                "limit": int(limit),
-                            },
-                            timeout=600,
+                        st.success(
+                            "SEC ingestion completed successfully!"
                         )
 
-                        if response.ok:
+                        st.json(data["documents"])
 
-                            data = response.json()
+                    else:
+                        show_error(response)
 
-                            st.success(
-                                "SEC ingestion completed successfully!"
-                            )
-
-                            st.json(data["documents"])
-
-                        else:
-                            show_error(response)
-
-                    except requests.RequestException as exc:
-                        st.error(f"Ingestion request failed: {exc}")
-
-    with upload_tab:
-
-        st.subheader("Upload a financial document")
-
-        with st.form("upload_form"):
-
-            upload_ticker = st.text_input(
-                "Company ticker",
-                value="MSFT",
-            )
-
-            upload_year = st.number_input(
-                "Filing year",
-                min_value=1900,
-                max_value=2100,
-                value=2025,
-            )
-
-            document_type = st.selectbox(
-                "Document type",
-                ["10-K", "10-Q"],
-            )
-
-            uploaded_file = st.file_uploader(
-                "Choose a PDF or HTML document",
-                type=["pdf", "html", "htm"],
-            )
-
-            upload_submit = st.form_submit_button(
-                "Upload and Index"
-            )
-
-        if upload_submit:
-
-            if not upload_ticker.strip():
-                st.warning("Please enter a company ticker.")
-
-            elif uploaded_file is None:
-                st.warning("Please select a document.")
-
-            else:
-
-                with st.spinner(
-                    "Processing and indexing your document..."
-                ):
-
-                    try:
-                        response = requests.post(
-                            f"{API_URL}/ingest",
-                            data={
-                                "ticker": upload_ticker.strip().upper(),
-                                "year": int(upload_year),
-                                "document_type": document_type,
-                            },
-                            files={
-                                "file": (
-                                    uploaded_file.name,
-                                    uploaded_file.getvalue(),
-                                    uploaded_file.type
-                                    or "application/octet-stream",
-                                )
-                            },
-                            timeout=600,
-                        )
-
-                        if response.ok:
-
-                            data = response.json()
-
-                            st.success(
-                                "Document uploaded and indexed successfully!"
-                            )
-
-                            st.json(data["documents"])
-
-                        else:
-                            show_error(response)
-
-                    except requests.RequestException as exc:
-                        st.error(f"Upload failed: {exc}")
+                except requests.RequestException as exc:
+                    st.error(f"Ingestion request failed: {exc}")
 
 
 with analysis_tab:
