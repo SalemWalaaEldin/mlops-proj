@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -58,6 +59,83 @@ _SECTION_QUERY_MAP: list[tuple[str, tuple[str, ...]]] = [
     ("Cash Flows", ("cash flow", "cash flows")),
     ("Income Statement", ("income statement", "statement of operations")),
 ]
+
+
+_STOP_WORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "between", "by", "can", "compare",
+    "company", "corp", "did", "do", "does", "filing", "filings", "for", "from",
+    "give", "has", "have", "how", "in", "inc", "info", "information", "is", "it",
+    "its", "last", "latest", "list", "me", "much", "of", "on", "or", "recent",
+    "report", "reported", "show", "summarize", "summary", "tell", "the", "their",
+    "this", "to", "total", "was", "were", "what", "when", "which", "with", "year",
+    "years", "10", "10k", "10q", "form",
+}
+
+
+def _extract_search_terms(
+    query: str,
+    company_name: str | None = None,
+    ticker: str | None = None,
+) -> list[str]:
+    """Extract informative lowercase search terms, stripping filler and company words."""
+    ignored = set(_STOP_WORDS)
+    for raw in (company_name, ticker):
+        if raw:
+            compact = re.sub(r"[^a-z0-9]", "", raw.lower())
+            if compact:
+                ignored.add(compact)
+            ignored.update(re.findall(r"[a-z0-9]+", raw.lower()))
+
+    # Normalize '10-k'/'10-q' so they are treated as filing-type boilerplate.
+    cleaned = re.sub(r"\b10-[kq]\b", " ", query.lower())
+    terms: list[str] = []
+    seen: set[str] = set()
+    for tok in re.findall(r"[a-z0-9]+", cleaned):
+        if len(tok) < 2 or tok in ignored or tok.isdigit() or tok in seen:
+            continue
+        seen.add(tok)
+        terms.append(tok)
+    return terms
+
+
+def _rerank_matches(
+    matches: list[dict[str, Any]],
+    query: str,
+    top_k: int,
+    company_name: str | None = None,
+    ticker: str | None = None,
+) -> list[dict[str, Any]]:
+    """Rerank dense matches with exact term/phrase overlap and exhibit boilerplate penalty."""
+    if not matches:
+        return []
+
+    terms = _extract_search_terms(query, company_name=company_name, ticker=ticker)
+    phrase = " ".join(terms) if len(terms) >= 2 else ""
+    wants_exhibits = "exhibit" in query.lower()
+
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for match in matches:
+        base = float(match.get("score", 0.0))
+        text_lower = str(match.get("text", "")).lower()
+
+        bonus = 0.0
+        if terms:
+            hits = sum(1 for term in terms if term in text_lower)
+            bonus += 0.25 * (hits / len(terms))
+        if phrase and phrase in text_lower:
+            bonus += 0.20
+
+        penalty = 0.0
+        if not wants_exhibits and (
+            "incorporated herein by reference to exhibit" in text_lower
+            or "incorporated by reference to exhibit" in text_lower
+        ):
+            penalty = 0.35
+
+        scored.append((base + bonus - penalty, match))
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [match for _, match in scored[:top_k]]
 
 
 def _detect_requested_section(query: str) -> str | None:
@@ -272,23 +350,41 @@ def build_agent(
 
             requested_section = _detect_requested_section(state["query"])
             top_k = 8 if requested_section and len(search_targets) == 1 else 5
+            is_live_store = isinstance(vector_store, PineconeVectorStore)
+            fetch_k = max(top_k, 25) if is_live_store else top_k
+            search_terms = _extract_search_terms(
+                state["query"],
+                company_name=str(company_name) if company_name else None,
+                ticker=resolved_ticker,
+            )
+            search_query = (
+                " ".join(search_terms) if is_live_store and search_terms else state["query"]
+            )
             query_filters = (
                 {**filters, "section": requested_section} if requested_section else dict(filters)
             )
 
             matches = vector_store.query(
-                query_text=state["query"],
-                top_k=top_k,
+                query_text=search_query,
+                top_k=fetch_k,
                 filters=query_filters or None,
             )
 
             # Fallback without section filter if the filing has no chunks tagged with that section.
             if not matches and requested_section:
                 matches = vector_store.query(
-                    query_text=state["query"],
-                    top_k=top_k,
+                    query_text=search_query,
+                    top_k=fetch_k,
                     filters=dict(filters) or None,
                 )
+
+            matches = _rerank_matches(
+                matches,
+                state["query"],
+                top_k=top_k,
+                company_name=str(company_name) if company_name else None,
+                ticker=resolved_ticker,
+            )
 
             # If a guessed ticker missed Pinecone and company_name was given, verify via SEC EDGAR.
             if not matches and can_resolve_ticker and company_name:

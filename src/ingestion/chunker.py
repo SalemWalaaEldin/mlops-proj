@@ -170,6 +170,17 @@ def _pack_prose(
     return chunks
 
 
+_EXHIBIT_BOILERPLATE_RE = re.compile(
+    r"incorporated\s+(?:herein\s+)?by\s+reference\s+to\s+exhibit",
+    re.IGNORECASE,
+)
+
+
+def _is_exhibit_boilerplate(text: str) -> bool:
+    """Return True for Exhibit Index rows that pollute financial RAG retrieval."""
+    return bool(_EXHIBIT_BOILERPLATE_RE.search(text))
+
+
 def chunk_document(
     text: str,
     company_ticker: str,
@@ -208,10 +219,15 @@ def chunk_document(
 
         if kind == "table":
             flush_prose_sentences()
+            if _is_exhibit_boilerplate(block):
+                continue
             for table_part in _split_oversized_table(block, max_table_chars):
                 raw_chunks.append((current_section, table_part))
         else:
-            prose_sentences.extend(_split_sentences(block))
+            kept_sentences = [
+                s for s in _split_sentences(block) if not _is_exhibit_boilerplate(s)
+            ]
+            prose_sentences.extend(kept_sentences)
 
     flush_prose_sentences()
 

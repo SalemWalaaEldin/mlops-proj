@@ -456,3 +456,44 @@ def test_agent_filters_by_requested_section_and_falls_back() -> None:
     assert len(empty_store.calls) == 2
     assert empty_store.calls[0]["filters"]["section"] == "Risk Factors"
     assert "section" not in empty_store.calls[1]["filters"]
+
+
+def test_agent_reranks_and_demotes_exhibit_boilerplate() -> None:
+    """Reranking should promote exact financial phrase matches over Exhibit Index noise."""
+    plan = QueryPlan(
+        intent="single_document",
+        targets=[QueryTarget(company_name="Coca-Cola", ticker="KO", document_type="10-K")],
+    )
+    docs = [
+        {
+            "id": "ko-exhibit",
+            "score": 0.78,
+            "text": "10.33 Letter incorporated herein by reference to Exhibit 10.33.",
+            "metadata": {
+                "company_ticker": "KO",
+                "year": 2026,
+                "document_type": "10-K",
+                "section": "Income Statement",
+            },
+        },
+        {
+            "id": "ko-obligations",
+            "score": 0.71,
+            "text": "| Estimated interest payments | 18,113 | 1,017 | 1,683 |",
+            "metadata": {
+                "company_ticker": "KO",
+                "year": 2026,
+                "document_type": "10-K",
+                "section": "MD&A",
+            },
+        },
+    ]
+    store = FakeStore(docs)
+    agent = build_agent(
+        settings=Settings(_env_file=None),
+        store=store,
+        planner=FakePlanner(plan),
+        answer_llm=FakeAnswerLLM(),
+    )
+    result = agent.invoke({"query": "total Estimated interest payments in latest Coca-Cola 10-k"})
+    assert result["retrieved_docs"][0]["id"] == "ko-obligations"
