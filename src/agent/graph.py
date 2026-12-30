@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -23,9 +24,76 @@ from src.config import (
     get_settings,
 )
 from src.indexing.pinecone_store import PineconeVectorStore
+from src.ingestion.edgar_client import EdgarClient, extract_xbrl_documents
 from src.ingestion.pipeline import ingest_from_edgar
 
 logger = logging.getLogger(__name__)
+
+_NARRATIVE_KEYWORDS = (
+    "risk",
+    "md&a",
+    "management",
+    "discussion",
+    "strategy",
+    "outlook",
+    "lawsuit",
+    "litigation",
+    "competit",
+    "segment",
+    "guidance",
+    "footnote",
+)
+
+
+def _needs_narrative_text(query: str) -> bool:
+    """Return True if the question likely requires qualitative 10-K/10-Q prose."""
+    lowered = query.lower()
+    return any(keyword in lowered for keyword in _NARRATIVE_KEYWORDS)
+
+
+_SECTION_QUERY_MAP: list[tuple[str, tuple[str, ...]]] = [
+    ("Risk Factors", ("risk factor", "risk factors", "item 1a", "key risks", "main risks")),
+    ("MD&A", ("md&a", "management's discussion", "management discussion", "item 7")),
+    ("Balance Sheet", ("balance sheet",)),
+    ("Cash Flows", ("cash flow", "cash flows")),
+    ("Income Statement", ("income statement", "statement of operations")),
+]
+
+
+def _detect_requested_section(query: str) -> str | None:
+    """Map explicit section phrases in the user query to chunker section metadata labels."""
+    lowered = query.lower()
+    for section_label, phrases in _SECTION_QUERY_MAP:
+        if any(phrase in lowered for phrase in phrases):
+            return section_label
+    return None
+
+
+def _default_resolve_ticker(
+    ticker: str | None,
+    company_name: str | None,
+    settings: Settings,
+) -> str | None:
+    """Resolve a ticker or company name via SEC EDGAR company_tickers.json."""
+    with EdgarClient(user_agent=settings.sec_user_agent) as edgar:
+        return edgar.resolve_ticker(ticker=ticker, company_name=company_name)
+
+
+def _default_fetch_xbrl(
+    ticker: str,
+    year: int | None,
+    document_type: str,
+    settings: Settings,
+) -> list[dict[str, Any]]:
+    """Fetch official SEC XBRL companyfacts summaries for a ticker."""
+    with EdgarClient(user_agent=settings.sec_user_agent) as edgar:
+        facts = edgar.get_company_facts(ticker)
+    return extract_xbrl_documents(
+        facts_json=facts,
+        ticker=ticker,
+        year=year,
+        document_type=document_type,
+    )
 
 
 def _message_text(message: Any) -> str:
@@ -66,6 +134,9 @@ def build_agent(
     answer_llm: Any | None = None,
     auto_ingest: bool = True,
     ingest_fn: Callable[..., list[Any]] | None = None,
+    xbrl_fn: Callable[..., list[dict[str, Any]]] | None = None,
+    ticker_resolver_fn: Callable[..., str | None] | None = None,
+    background_ingest: bool = True,
 ):
     """Build and compile the financial analysis LangGraph workflow."""
 
@@ -93,8 +164,46 @@ def build_agent(
     can_auto_ingest = auto_ingest and (
         ingest_fn is not None or isinstance(vector_store, PineconeVectorStore)
     )
+    can_xbrl = xbrl_fn is not None or isinstance(vector_store, PineconeVectorStore)
+    can_resolve_ticker = (
+        ticker_resolver_fn is not None or isinstance(vector_store, PineconeVectorStore)
+    )
     edgar_ingest = ingest_fn or ingest_from_edgar
+    xbrl_fetcher = xbrl_fn or _default_fetch_xbrl
+    ticker_resolver = ticker_resolver_fn or _default_resolve_ticker
     attempted_ingestions: set[tuple[str, str]] = set()
+    xbrl_cache: dict[tuple[str, int | None, str], list[dict[str, Any]]] = {}
+    ticker_cache: dict[tuple[str | None, str | None], str | None] = {}
+    company_edgar_client: dict[str, EdgarClient] = {}
+
+    def _resolve_target_ticker(
+        raw_ticker: str | None,
+        company_name: str | None,
+    ) -> str | None:
+        cache_key = (
+            raw_ticker.strip().upper() if raw_ticker else None,
+            company_name.strip().lower() if company_name else None,
+        )
+        if cache_key in ticker_cache:
+            return ticker_cache[cache_key]
+
+        if ticker_resolver_fn is not None:
+            resolved = ticker_resolver(
+                ticker=cache_key[0],
+                company_name=company_name,
+                settings=cfg,
+            )
+        else:
+            client = company_edgar_client.get("default")
+            if client is None:
+                client = EdgarClient(user_agent=cfg.sec_user_agent)
+                company_edgar_client["default"] = client
+            resolved = client.resolve_ticker(
+                ticker=cache_key[0],
+                company_name=company_name,
+            )
+        ticker_cache[cache_key] = resolved
+        return resolved
 
     def plan_query(state: AgentState) -> dict[str, Any]:
         """Understand the question and extract its financial targets."""
@@ -130,9 +239,30 @@ def build_agent(
 
         for target in search_targets:
             filters: dict[str, Any] = {}
+            raw_ticker = target.get("ticker")
+            company_name = target.get("company_name")
+            resolved_ticker = str(raw_ticker).strip().upper() if raw_ticker else None
 
-            if target.get("ticker"):
-                filters["company_ticker"] = target["ticker"].upper()
+            if can_resolve_ticker and company_name and not resolved_ticker:
+                try:
+                    resolved_ticker = _resolve_target_ticker(None, str(company_name))
+                except Exception:
+                    logger.warning(
+                        "Failed to resolve SEC ticker for company '%s'.",
+                        company_name,
+                        exc_info=True,
+                    )
+
+            # Never run an unfiltered whole-DB search when a specific company was requested.
+            if company_name and not resolved_ticker:
+                logger.info(
+                    "Skipping unfiltered search for unresolved company '%s'.",
+                    company_name,
+                )
+                continue
+
+            if resolved_ticker:
+                filters["company_ticker"] = resolved_ticker
 
             if target.get("year"):
                 filters["year"] = int(target["year"])
@@ -140,17 +270,113 @@ def build_agent(
             if target.get("document_type"):
                 filters["document_type"] = target["document_type"].upper()
 
-            matches = vector_store.query(
-                query_text=state["query"],
-                top_k=5,
-                filters=filters or None,
+            requested_section = _detect_requested_section(state["query"])
+            top_k = 8 if requested_section and len(search_targets) == 1 else 5
+            query_filters = (
+                {**filters, "section": requested_section} if requested_section else dict(filters)
             )
 
-            if not matches and can_auto_ingest and target.get("ticker"):
-                ticker = str(target["ticker"]).upper()
+            matches = vector_store.query(
+                query_text=state["query"],
+                top_k=top_k,
+                filters=query_filters or None,
+            )
+
+            # Fallback without section filter if the filing has no chunks tagged with that section.
+            if not matches and requested_section:
+                matches = vector_store.query(
+                    query_text=state["query"],
+                    top_k=top_k,
+                    filters=dict(filters) or None,
+                )
+
+            # If a guessed ticker missed Pinecone and company_name was given, verify via SEC EDGAR.
+            if not matches and can_resolve_ticker and company_name:
+                try:
+                    sec_ticker = _resolve_target_ticker(resolved_ticker, str(company_name))
+                except Exception:
+                    logger.warning(
+                        "Failed to verify SEC ticker for '%s' (%s).",
+                        company_name,
+                        resolved_ticker,
+                        exc_info=True,
+                    )
+                    sec_ticker = resolved_ticker
+
+                if sec_ticker and sec_ticker != resolved_ticker:
+                    logger.info(
+                        "Corrected ticker for '%s': %s -> %s",
+                        company_name,
+                        resolved_ticker,
+                        sec_ticker,
+                    )
+                    resolved_ticker = sec_ticker
+                    filters["company_ticker"] = resolved_ticker
+                    matches = vector_store.query(
+                        query_text=state["query"],
+                        top_k=5,
+                        filters=filters or None,
+                    )
+
+            is_narrative = _needs_narrative_text(state["query"])
+            if resolved_ticker:
+                ticker = resolved_ticker
                 doc_type = str(target.get("document_type") or "10-K").upper()
+                target_year = int(target["year"]) if target.get("year") else None
                 key = (ticker, doc_type)
-                if key not in attempted_ingestions:
+
+                xbrl_docs: list[dict[str, Any]] = []
+                if can_xbrl and (not matches or not is_narrative):
+                    xbrl_key = (ticker, target_year, doc_type)
+                    if xbrl_key in xbrl_cache:
+                        xbrl_docs = xbrl_cache[xbrl_key]
+                    else:
+                        try:
+                            xbrl_docs = xbrl_fetcher(
+                                ticker=ticker,
+                                year=target_year,
+                                document_type=doc_type,
+                                settings=cfg,
+                            )
+                            xbrl_cache[xbrl_key] = xbrl_docs
+                        except Exception:
+                            logger.warning(
+                                "XBRL lookup failed for %s (%s); continuing with vector search.",
+                                ticker,
+                                doc_type,
+                                exc_info=True,
+                            )
+
+                if matches:
+                    if xbrl_docs and not is_narrative:
+                        matches = [*xbrl_docs, *matches]
+                elif xbrl_docs and not is_narrative:
+                    matches = xbrl_docs
+                    if can_auto_ingest and background_ingest and key not in attempted_ingestions:
+                        attempted_ingestions.add(key)
+
+                        def _bg_ingest(
+                            t: str = ticker,
+                            dt: str = doc_type,
+                        ) -> None:
+                            try:
+                                edgar_ingest(
+                                    ticker=t,
+                                    form_types=(dt,),
+                                    limit=2,
+                                    store=vector_store,
+                                    settings=cfg,
+                                )
+                            except Exception:
+                                logger.warning(
+                                    "Background ingestion failed for %s (%s).",
+                                    t,
+                                    dt,
+                                    exc_info=True,
+                                )
+
+                        threading.Thread(target=_bg_ingest, daemon=True).start()
+                elif can_auto_ingest and key not in attempted_ingestions:
                     attempted_ingestions.add(key)
                     try:
                         logger.info("Auto-ingesting %s (%s) from SEC EDGAR.", ticker, doc_type)
@@ -174,6 +400,10 @@ def build_agent(
                             doc_type,
                             exc_info=True,
                         )
+                    if xbrl_docs:
+                        matches = [*xbrl_docs, *matches]
+                elif xbrl_docs:
+                    matches = xbrl_docs
 
             for match in matches:
                 document_id = str(match.get("id", ""))

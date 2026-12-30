@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import logging
 import re
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 import pdfplumber
 import pymupdf
-from bs4 import BeautifulSoup, Tag
+from bs4 import BeautifulSoup, Tag, XMLParsedAsHTMLWarning
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +63,9 @@ def _html_table_to_markdown(table_tag: Tag) -> str:
 
 def parse_html(content: str, source: str = "") -> ParsedDocument:
     """Parse an HTML financial filing, preserving tables as Markdown."""
-    soup = BeautifulSoup(content, "lxml")
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+        soup = BeautifulSoup(content, "lxml")
 
     # Remove non-content scripts, styles, and hidden SEC inline-XBRL header tags.
     for tag in soup(["script", "style", "noscript", "ix:header", "ix:hidden"]):

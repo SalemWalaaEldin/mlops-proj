@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 class QueryTarget(BaseModel):
     """A company and filing combination requested by the user."""
 
+    company_name: str | None = None
     ticker: str | None = None
     year: int | None = None
     document_type: str | None = None
@@ -45,11 +46,12 @@ Supported intents:
 - summary: A request to summarize financial information.
 
 Extract the following whenever possible:
-- Company ticker symbols.
+- Company name (ALWAYS fill company_name whenever a company is mentioned).
+- Company ticker symbols (leave ticker null if you are not 100% sure of the exact SEC ticker).
 - Fiscal years.
 - Filing types such as 10-K or 10-Q.
 
-Use official stock ticker symbols:
+Use official stock ticker symbols when certain:
 Microsoft = MSFT
 Apple = AAPL
 Amazon = AMZN
@@ -60,7 +62,8 @@ For comparisons, create separate targets for each company/year combination.
 
 Do not invent years or filing types that the user did not specify.
 If a company or year cannot be identified, leave that field null.
-If no specific filing target can be extracted, return an empty targets list.
+If ANY company name is mentioned, include a target with company_name filled in
+(even if ticker is null). Only return an empty targets list if no company is mentioned.
 """
 
 ANSWER_SYSTEM_PROMPT = """
@@ -72,11 +75,14 @@ Rules:
 1. Do not invent financial figures or facts.
 2. Do not use outside knowledge as evidence.
 3. Every important financial claim must have an inline citation.
-4. Citations must use exactly this format:
+4. Citations must use standard ASCII square brackets in exactly this format
+   (do NOT use full-width or lenticular brackets like 【...】):
 
    [TICKER | YEAR | DOC_TYPE | SECTION]
 
-5. When comparing companies or years, clearly separate their results.
+5. When comparing companies or years, clearly separate their results and
+   double-check all arithmetic (absolute dollar changes, percentage changes,
+   and which value is larger or smaller) before stating conclusions.
 6. Explain when the retrieved documents do not contain enough information.
 7. If sources disagree, mention the discrepancy.
 8. Use clear and professional language.
