@@ -136,3 +136,33 @@ def test_get_company_facts_and_extract_xbrl_documents() -> None:
     assert "$97.69B" in docs[0]["text"]
     assert "$7.15B" in docs[0]["text"]
     assert "2024-03-31" not in docs[0]["text"]
+
+
+def test_resolve_ticker_by_company_name_and_wrong_ticker_fallback() -> None:
+    """resolve_ticker should map 'Getty Images' -> 'GETYQ' even if guessed ticker is wrong."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url).endswith("company_tickers.json"):
+            return httpx.Response(
+                200,
+                json={
+                    "0": {"cik_str": 1052752, "ticker": "GTY", "title": "GETTY REALTY CORP /MD/"},
+                    "1": {
+                        "cik_str": 1898496,
+                        "ticker": "GETYQ",
+                        "title": "Getty Images Holdings, Inc.",
+                    },
+                    "2": {"cik_str": 789019, "ticker": "MSFT", "title": "MICROSOFT CORP"},
+                },
+            )
+        return httpx.Response(404)
+
+    with EdgarClient(
+        user_agent="FinAgentTest test@example.com",
+        min_request_interval=0.0,
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    ) as edgar:
+        assert edgar.resolve_ticker(company_name="Getty Images") == "GETYQ"
+        assert edgar.resolve_ticker(ticker="GETY", company_name="Getty Images") == "GETYQ"
+        assert edgar.resolve_ticker(ticker="msft") == "MSFT"
+        assert edgar.resolve_ticker(company_name="Nonexistent Fictional Corp") is None

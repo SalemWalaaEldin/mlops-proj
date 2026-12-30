@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -69,6 +70,7 @@ class EdgarClient:
         self.min_request_interval = min_request_interval
         self._last_request_ts = 0.0
         self._ticker_to_cik: dict[str, str] | None = None
+        self._companies: list[tuple[str, str, str]] | None = None
         self._owns_client = http_client is None
         self._client = http_client or httpx.Client(
             headers={
@@ -102,18 +104,73 @@ class EdgarClient:
         response.raise_for_status()
         return response
 
+    def _load_companies(self) -> tuple[dict[str, str], list[tuple[str, str, str]]]:
+        """Load and cache ticker->CIK mappings and company titles from SEC EDGAR."""
+        if self._ticker_to_cik is None or self._companies is None:
+            data = self._get(SEC_TICKERS_URL).json()
+            ticker_map: dict[str, str] = {}
+            companies: list[tuple[str, str, str]] = []
+            for entry in data.values():
+                ticker = str(entry["ticker"]).upper()
+                cik = str(entry["cik_str"]).zfill(10)
+                title = str(entry.get("title", ""))
+                ticker_map[ticker] = cik
+                companies.append((ticker, cik, title))
+            self._ticker_to_cik = ticker_map
+            self._companies = companies
+        return self._ticker_to_cik, self._companies
+
     def lookup_cik(self, ticker: str) -> str:
         """Resolve a stock ticker (e.g. 'MSFT') to a 10-digit zero-padded CIK."""
         normalized = ticker.strip().upper()
-        if self._ticker_to_cik is None:
-            data = self._get(SEC_TICKERS_URL).json()
-            self._ticker_to_cik = {
-                str(entry["ticker"]).upper(): str(entry["cik_str"]).zfill(10)
-                for entry in data.values()
-            }
-        if normalized not in self._ticker_to_cik:
+        ticker_map, _ = self._load_companies()
+        if normalized not in ticker_map:
             raise KeyError(f"Ticker '{normalized}' not found in SEC EDGAR company_tickers.json")
-        return self._ticker_to_cik[normalized]
+        return ticker_map[normalized]
+
+    def resolve_ticker(
+        self,
+        ticker: str | None = None,
+        company_name: str | None = None,
+    ) -> str | None:
+        """Resolve a ticker or company name (e.g. 'Getty Images') to its official SEC ticker."""
+        ticker_map, companies = self._load_companies()
+        if ticker:
+            norm_ticker = ticker.strip().upper()
+            if norm_ticker in ticker_map:
+                return norm_ticker
+
+        query_name = (company_name or "").strip()
+        if not query_name:
+            return None
+
+        target_norm = _normalize_company_name(query_name)
+        if not target_norm:
+            return None
+
+        exact_matches: list[str] = []
+        prefix_matches: list[tuple[int, str]] = []
+        contains_matches: list[tuple[int, str]] = []
+        word_pattern = re.compile(rf"\b{re.escape(target_norm)}\b")
+
+        for sec_ticker, _cik, title in companies:
+            title_norm = _normalize_company_name(title)
+            if title_norm == target_norm:
+                exact_matches.append(sec_ticker)
+            elif title_norm.startswith(target_norm + " "):
+                prefix_matches.append((len(title_norm), sec_ticker))
+            elif word_pattern.search(title_norm):
+                contains_matches.append((len(title_norm), sec_ticker))
+
+        if exact_matches:
+            return exact_matches[0]
+        if prefix_matches:
+            prefix_matches.sort(key=lambda item: item[0])
+            return prefix_matches[0][1]
+        if contains_matches:
+            contains_matches.sort(key=lambda item: item[0])
+            return contains_matches[0][1]
+        return None
 
     def list_filings(
         self,
@@ -181,6 +238,37 @@ class EdgarClient:
         """Fetch structured XBRL companyfacts JSON for `ticker` from SEC EDGAR."""
         cik = self.lookup_cik(ticker)
         return self._get(SEC_COMPANY_FACTS_URL.format(cik=cik)).json()
+
+
+_LEGAL_SUFFIXES = {
+    "inc",
+    "incorporated",
+    "corp",
+    "corporation",
+    "co",
+    "company",
+    "ltd",
+    "limited",
+    "llc",
+    "lp",
+    "plc",
+    "holdings",
+    "holding",
+    "group",
+    "the",
+    "nv",
+    "sa",
+    "ag",
+    "md",
+    "de",
+}
+
+
+def _normalize_company_name(name: str) -> str:
+    """Normalize punctuation and common corporate suffixes for fuzzy title matching."""
+    cleaned = re.sub(r"[^a-z0-9\s]", " ", name.lower())
+    tokens = [tok for tok in cleaned.split() if tok not in _LEGAL_SUFFIXES]
+    return " ".join(tokens)
 
 
 def _format_usd(val: float | int) -> str:
