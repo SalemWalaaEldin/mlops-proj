@@ -166,3 +166,38 @@ def test_resolve_ticker_by_company_name_and_wrong_ticker_fallback() -> None:
         assert edgar.resolve_ticker(ticker="GETY", company_name="Getty Images") == "GETYQ"
         assert edgar.resolve_ticker(ticker="msft") == "MSFT"
         assert edgar.resolve_ticker(company_name="Nonexistent Fictional Corp") is None
+
+
+def test_list_filings_prefers_report_date_over_filing_date() -> None:
+    """A FY2025 10-K filed in Jan 2026 should be labeled year=2025 via reportDate."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("company_tickers.json"):
+            return httpx.Response(200, json={"0": {"cik_str": 1318605, "ticker": "TSLA"}})
+        if "CIK0001318605.json" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "filings": {
+                        "recent": {
+                            "form": ["10-K", "10-K"],
+                            "filingDate": ["2026-01-29", "2025-01-30"],
+                            "reportDate": ["2025-12-31", ""],
+                            "accessionNumber": ["0001628280-26-000001", "0001628280-25-000001"],
+                            "primaryDocument": ["tsla-20251231.htm", "tsla-20241231.htm"],
+                        }
+                    }
+                },
+            )
+        return httpx.Response(404)
+
+    with EdgarClient(
+        user_agent="FinAgentTest test@example.com",
+        min_request_interval=0.0,
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    ) as edgar:
+        filings = edgar.list_filings("TSLA", form_types=("10-K",), limit=2)
+
+    assert [f.year for f in filings] == [2025, 2025]
+    assert filings[0].filing_date == "2026-01-29"

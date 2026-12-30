@@ -51,6 +51,24 @@ def _needs_narrative_text(query: str) -> bool:
     return any(keyword in lowered for keyword in _NARRATIVE_KEYWORDS)
 
 
+_SECTION_QUERY_MAP: list[tuple[str, tuple[str, ...]]] = [
+    ("Risk Factors", ("risk factor", "risk factors", "item 1a", "key risks", "main risks")),
+    ("MD&A", ("md&a", "management's discussion", "management discussion", "item 7")),
+    ("Balance Sheet", ("balance sheet",)),
+    ("Cash Flows", ("cash flow", "cash flows")),
+    ("Income Statement", ("income statement", "statement of operations")),
+]
+
+
+def _detect_requested_section(query: str) -> str | None:
+    """Map explicit section phrases in the user query to chunker section metadata labels."""
+    lowered = query.lower()
+    for section_label, phrases in _SECTION_QUERY_MAP:
+        if any(phrase in lowered for phrase in phrases):
+            return section_label
+    return None
+
+
 def _default_resolve_ticker(
     ticker: str | None,
     company_name: str | None,
@@ -252,11 +270,25 @@ def build_agent(
             if target.get("document_type"):
                 filters["document_type"] = target["document_type"].upper()
 
+            requested_section = _detect_requested_section(state["query"])
+            top_k = 8 if requested_section and len(search_targets) == 1 else 5
+            query_filters = (
+                {**filters, "section": requested_section} if requested_section else dict(filters)
+            )
+
             matches = vector_store.query(
                 query_text=state["query"],
-                top_k=5,
-                filters=filters or None,
+                top_k=top_k,
+                filters=query_filters or None,
             )
+
+            # Fallback without section filter if the filing has no chunks tagged with that section.
+            if not matches and requested_section:
+                matches = vector_store.query(
+                    query_text=state["query"],
+                    top_k=top_k,
+                    filters=dict(filters) or None,
+                )
 
             # If a guessed ticker missed Pinecone and company_name was given, verify via SEC EDGAR.
             if not matches and can_resolve_ticker and company_name:

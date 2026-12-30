@@ -2,6 +2,7 @@
 """Streamlit dashboard for FinAgent MLOps."""
 
 import os
+import time
 
 import requests
 import streamlit as st
@@ -41,7 +42,7 @@ def check_api():
     try:
         response = requests.get(
             f"{API_URL}/health",
-            timeout=5,
+            timeout=10,
         )
 
         if response.ok:
@@ -259,6 +260,7 @@ with analysis_tab:
             ):
 
                 try:
+                    start_ts = time.perf_counter()
                     response = requests.post(
                         f"{API_URL}/query",
                         json={
@@ -266,12 +268,13 @@ with analysis_tab:
                         },
                         timeout=600,
                     )
+                    elapsed_s = time.perf_counter() - start_ts
 
                     if response.ok:
 
                         result = response.json()
 
-                        st.success("Analysis completed!")
+                        st.success(f"Analysis completed in {elapsed_s:.1f}s!")
 
                         st.subheader("Answer")
                         st.markdown(result["answer"])
@@ -289,7 +292,7 @@ with analysis_tab:
                             ):
 
                                 with st.expander(
-                                    f"Source {index}"
+                                    f"Source {index}: {citation}"
                                 ):
                                     st.write(citation)
 

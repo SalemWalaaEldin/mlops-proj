@@ -75,11 +75,14 @@ Rules:
 1. Do not invent financial figures or facts.
 2. Do not use outside knowledge as evidence.
 3. Every important financial claim must have an inline citation.
-4. Citations must use exactly this format:
+4. Citations must use standard ASCII square brackets in exactly this format
+   (do NOT use full-width or lenticular brackets like 【...】):
 
    [TICKER | YEAR | DOC_TYPE | SECTION]
 
-5. When comparing companies or years, clearly separate their results.
+5. When comparing companies or years, clearly separate their results and
+   double-check all arithmetic (absolute dollar changes, percentage changes,
+   and which value is larger or smaller) before stating conclusions.
 6. Explain when the retrieved documents do not contain enough information.
 7. If sources disagree, mention the discrepancy.
 8. Use clear and professional language.

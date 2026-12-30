@@ -27,6 +27,19 @@ CORE_XBRL_METRICS: dict[str, tuple[str, ...]] = {
     "Net Income": ("NetIncomeLoss", "ProfitLoss"),
     "Total Assets": ("Assets",),
     "Total Liabilities": ("Liabilities",),
+    "Short-Term / Current Debt": (
+        "LongTermDebtCurrent",
+        "DebtCurrent",
+        "ShortTermBorrowings",
+        "CommercialPaper",
+        "OtherShortTermBorrowings",
+    ),
+    "Long-Term Debt": (
+        "LongTermDebtNoncurrent",
+        "LongTermDebt",
+        "LongTermDebtAndCapitalLeaseObligations",
+        "LongTermDebtAndFinanceLeaseObligationsNoncurrent",
+    ),
     "Stockholders' Equity": (
         "StockholdersEquity",
         "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
@@ -186,18 +199,23 @@ class EdgarClient:
 
         forms = recent.get("form", [])
         dates = recent.get("filingDate", [])
+        report_dates = recent.get("reportDate", [])
         accessions = recent.get("accessionNumber", [])
         primary_docs = recent.get("primaryDocument", [])
         target_forms = {f.upper() for f in form_types}
 
         results: list[FilingMetadata] = []
         cik_int = str(int(cik))
-        for form, fdate, acc, doc in zip(forms, dates, accessions, primary_docs, strict=False):
+        for idx, (form, fdate, acc, doc) in enumerate(
+            zip(forms, dates, accessions, primary_docs, strict=False)
+        ):
             if str(form).upper() not in target_forms:
                 continue
             acc_clean = str(acc).replace("-", "")
             url = SEC_ARCHIVES_URL.format(cik_int=cik_int, accession=acc_clean, doc=doc)
-            year = int(str(fdate)[:4])
+            rdate = str(report_dates[idx]).strip() if idx < len(report_dates) else ""
+            year_source = rdate if len(rdate) >= 4 and rdate[:4].isdigit() else str(fdate)
+            year = int(year_source[:4])
             results.append(
                 FilingMetadata(
                     ticker=normalized_ticker,

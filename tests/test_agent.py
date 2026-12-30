@@ -412,3 +412,47 @@ def test_agent_resolves_company_name_and_skips_unfiltered_fallback() -> None:
     assert unrelated_store.calls == []
     assert unresolved_result["citations"] == []
     assert "could not find relevant" in unresolved_result["answer"].lower()
+
+
+def test_agent_filters_by_requested_section_and_falls_back() -> None:
+    """Risk-factor queries should filter Pinecone by section and raise top_k."""
+    plan = QueryPlan(
+        intent="summary",
+        targets=[QueryTarget(ticker="NVDA", year=2025, document_type="10-K")],
+    )
+    risk_doc = {
+        "id": "nvda-risk-1",
+        "score": 0.91,
+        "text": "Export controls and supply chain concentration are key risks.",
+        "metadata": {
+            "company_ticker": "NVDA",
+            "year": 2025,
+            "document_type": "10-K",
+            "section": "Risk Factors",
+        },
+    }
+    store = FakeStore([risk_doc])
+    agent = build_agent(
+        settings=Settings(_env_file=None),
+        store=store,
+        planner=FakePlanner(plan),
+        answer_llm=FakeAnswerLLM(),
+    )
+    result = agent.invoke({"query": "Summarize NVIDIA's key risk factors in its 2025 10-K."})
+    assert store.calls[0]["filters"]["section"] == "Risk Factors"
+    assert store.calls[0]["top_k"] == 8
+    assert "NVDA | 2025 | 10-K | Risk Factors" in result["citations"]
+
+    # If the requested section returns no chunks, it should retry without the section filter.
+    empty_store = FakeStore([])
+    fallback_agent = build_agent(
+        settings=Settings(_env_file=None),
+        store=empty_store,
+        planner=FakePlanner(plan),
+        answer_llm=FakeAnswerLLM(),
+        auto_ingest=False,
+    )
+    fallback_agent.invoke({"query": "Summarize NVIDIA's key risk factors in its 2025 10-K."})
+    assert len(empty_store.calls) == 2
+    assert empty_store.calls[0]["filters"]["section"] == "Risk Factors"
+    assert "section" not in empty_store.calls[1]["filters"]
