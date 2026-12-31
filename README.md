@@ -153,3 +153,24 @@ Before running the application, make sure the following environment variables ar
 ## Project Goal
 
 FinAgent aims to make financial document analysis more accessible by combining document retrieval, language models, and structured agent workflows. The project also applies MLOps practices to improve the development, testing, evaluation, monitoring, and deployment of the system.
+
+## Phase 5: MLOps lifecycle
+
+The `phase-5` implementation adds a DVC fetch/chunk/index pipeline, a sourced
+six-question RAGAS evaluation set, MLflow experiment logging, three Docker services
+and GitHub Actions validation. See [the Phase 5 guide](docs/phase5-mlops.md) for
+commands, discussion explanations and the distinction between offline checks and
+live verification. See [the DVC guide](docs/phase5-dvc.md) for data versioning details.
+
+```powershell
+python -m pip install -r requirements-dvc.txt -r requirements-eval.txt
+python -m pytest tests/ -q
+python -m ruff check src/ tests/ eval/
+python -m eval.run_eval --validate-only
+docker compose config --quiet
+```
+
+Live evaluation requires a completed DVC indexing run, configured cloud keys and
+a running MLflow server. Container builds need a running Docker engine and network
+access. No real RAGAS results or successful container builds are claimed until
+those checks complete.

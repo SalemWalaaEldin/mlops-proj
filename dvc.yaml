@@ -1,0 +1,43 @@
+stages:
+  fetch:
+    cmd: python -m src.ingestion.dvc_pipeline fetch
+    deps:
+      - src/ingestion/dvc_pipeline.py
+      - src/ingestion/edgar_client.py
+      - src/config.py
+      - requirements-dvc.txt
+      - pyproject.toml
+    params:
+      - ingestion
+    outs:
+      - data/raw/dvc_filings
+  chunk:
+    cmd: python -m src.ingestion.dvc_pipeline chunk
+    deps:
+      - src/ingestion/dvc_pipeline.py
+      - src/ingestion/parser.py
+      - src/ingestion/chunker.py
+      - requirements-dvc.txt
+      - pyproject.toml
+      - data/raw/dvc_filings
+    params:
+      - chunking
+    outs:
+      - data/processed/dvc_chunks.json
+  index:
+    cmd: python -m src.ingestion.dvc_pipeline index
+    deps:
+      - src/ingestion/dvc_pipeline.py
+      - src/ingestion/chunker.py
+      - src/indexing/pinecone_store.py
+      - src/config.py
+      - requirements-dvc.txt
+      - pyproject.toml
+      - data/processed/dvc_chunks.json
+    params:
+      - indexing
+    # DVC cannot cache or restore Pinecone state. Repeat idempotent upserts.
+    always_changed: true
+    outs:
+      - data/processed/dvc_index_manifest.json:
+          cache: false

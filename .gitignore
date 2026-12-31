@@ -27,9 +27,15 @@ data/processed/*
 !data/processed/.gitkeep
 mlruns/
 mlartifacts/
+mlflow.db
+mlflow.db-*
+eval/results/
 
 # OS & IDEs
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+.vercel/
+.vercel
+.env*
