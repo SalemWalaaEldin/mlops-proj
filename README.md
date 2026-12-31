@@ -13,11 +13,6 @@ The project combines LLM-powered analysis with an MLOps workflow to support reli
 - **LangSmith:** Tracks and monitors agent executions.
 - **FastAPI:** Handles backend services and API requests.
 - **Streamlit:** Provides an interactive user dashboard.
-- **DVC:** Supports data and pipeline versioning.
-- **MLflow:** Tracks experiments and model-related metrics.
-- **RAGAS:** Evaluates RAG system performance.
-- **Docker:** Supports containerization and deployment.
-
 ---
 
 ## Phase 1 – Project Setup
