@@ -36,3 +36,6 @@ eval/results/
 Thumbs.db
 .vscode/
 .idea/
+.vercel/
+.vercel
+.env*
