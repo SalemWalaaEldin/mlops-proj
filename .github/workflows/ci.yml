@@ -1,0 +1,65 @@
+name: Phase 5 validation
+
+on:
+  push:
+    branches: [main, phase-5]
+  pull_request:
+    branches: [main, phase-5]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LANGCHAIN_TRACING_V2: "false"
+      RAGAS_DO_NOT_TRACK: "true"
+      DVC_NO_ANALYTICS: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements-*.txt
+      - name: Install CPU PyTorch
+        run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Install project and evaluation dependencies
+        run: python -m pip install '.[dev]' -r requirements-dvc.txt -r requirements-eval.txt
+      - name: Lint
+        run: python -m ruff check src/ tests/ eval/
+      - name: Offline tests
+        run: python -m pytest tests/ -q
+      - name: Validate evaluation package integration
+        run: python -m eval.check_dependencies
+      - name: Validate golden dataset
+        run: python -m eval.run_eval --validate-only
+      - name: Validate DVC graph
+        run: python -m dvc dag
+      - name: Validate Compose without secrets
+        run: |
+          printf 'SEC_USER_AGENT=FinAgentCI ci@example.com\n' > .env
+          docker compose config --quiet
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [api, ui, mlflow]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image without publishing
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.${{ matrix.service }}
+          push: false
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}

@@ -1,0 +1,119 @@
+schema: '2.0'
+stages:
+  fetch:
+    cmd: python -m src.ingestion.dvc_pipeline fetch
+    deps:
+    - path: pyproject.toml
+      hash: md5
+      md5: 1efb0fab3c89caa7d0b315db4f547e72
+      size: 1300
+    - path: requirements-dvc.txt
+      hash: md5
+      md5: 824744705a83df85b4d75361f30f4a3c
+      size: 23
+    - path: src/config.py
+      hash: md5
+      md5: 7669c01676956de422bdc5befdf65167
+      size: 1870
+    - path: src/ingestion/dvc_pipeline.py
+      hash: md5
+      md5: b538476040d934405d9a6b8d2be4fe1a
+      size: 5795
+    - path: src/ingestion/edgar_client.py
+      hash: md5
+      md5: 98e2757eeec46b82ab3c1115bca51a1f
+      size: 14686
+    params:
+      params.yaml:
+        ingestion:
+          ticker: MSFT
+          form_type: 10-K
+          years:
+          - 2024
+          - 2025
+    outs:
+    - path: data/raw/dvc_filings
+      hash: md5
+      md5: caa915ed3c51b66412e234be3d8ffafe.dir
+      size: 15019957
+      nfiles: 3
+  chunk:
+    cmd: python -m src.ingestion.dvc_pipeline chunk
+    deps:
+    - path: data/raw/dvc_filings
+      hash: md5
+      md5: caa915ed3c51b66412e234be3d8ffafe.dir
+      size: 15019957
+      nfiles: 3
+    - path: pyproject.toml
+      hash: md5
+      md5: 1efb0fab3c89caa7d0b315db4f547e72
+      size: 1300
+    - path: requirements-dvc.txt
+      hash: md5
+      md5: 824744705a83df85b4d75361f30f4a3c
+      size: 23
+    - path: src/ingestion/chunker.py
+      hash: md5
+      md5: c211f1d8d61cf3fe604572bbc3c34700
+      size: 8024
+    - path: src/ingestion/dvc_pipeline.py
+      hash: md5
+      md5: b538476040d934405d9a6b8d2be4fe1a
+      size: 5795
+    - path: src/ingestion/parser.py
+      hash: md5
+      md5: e9a6babc85315cf9a930dc0faeb3754b
+      size: 6395
+    params:
+      params.yaml:
+        chunking:
+          chunk_size: 1200
+          chunk_overlap: 150
+          max_table_chars: 2000
+    outs:
+    - path: data/processed/dvc_chunks.json
+      hash: md5
+      md5: dd8b79d006366314025cd8a857aa2b43
+      size: 1208540
+  index:
+    cmd: python -m src.ingestion.dvc_pipeline index
+    deps:
+    - path: data/processed/dvc_chunks.json
+      hash: md5
+      md5: dd8b79d006366314025cd8a857aa2b43
+      size: 1208540
+    - path: pyproject.toml
+      hash: md5
+      md5: 1efb0fab3c89caa7d0b315db4f547e72
+      size: 1300
+    - path: requirements-dvc.txt
+      hash: md5
+      md5: 824744705a83df85b4d75361f30f4a3c
+      size: 23
+    - path: src/config.py
+      hash: md5
+      md5: 7669c01676956de422bdc5befdf65167
+      size: 1870
+    - path: src/indexing/pinecone_store.py
+      hash: md5
+      md5: 55de196fa7add5d01e18f5ba11780885
+      size: 6955
+    - path: src/ingestion/chunker.py
+      hash: md5
+      md5: c211f1d8d61cf3fe604572bbc3c34700
+      size: 8024
+    - path: src/ingestion/dvc_pipeline.py
+      hash: md5
+      md5: b538476040d934405d9a6b8d2be4fe1a
+      size: 5795
+    params:
+      params.yaml:
+        indexing:
+          embedding_model: BAAI/bge-small-en-v1.5
+          batch_size: 64
+    outs:
+    - path: data/processed/dvc_index_manifest.json
+      hash: md5
+      md5: 4e1f07a9c4b6c290e703174630f396c7
+      size: 275

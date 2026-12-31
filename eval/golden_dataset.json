@@ -1,0 +1,41 @@
+[
+  {
+    "id": "msft-revenue-2024",
+    "question": "What was MSFT's total revenue in fiscal 2024, in millions of US dollars?",
+    "reference": "Microsoft's total revenue in fiscal 2024 was 245,122 million US dollars.",
+    "sources": ["https://www.sec.gov/Archives/edgar/data/789019/000095017024087843/msft-20240630.htm"]
+  },
+  {
+    "id": "msft-revenue-2025",
+    "question": "What was MSFT's total revenue in fiscal 2025, in millions of US dollars?",
+    "reference": "Microsoft's total revenue in fiscal 2025 was 281,724 million US dollars.",
+    "sources": ["https://www.sec.gov/Archives/edgar/data/789019/000095017025100235/msft-20250630.htm"]
+  },
+  {
+    "id": "msft-income-2024",
+    "question": "What was MSFT's net income in fiscal 2024, in millions of US dollars?",
+    "reference": "Microsoft's net income in fiscal 2024 was 88,136 million US dollars.",
+    "sources": ["https://www.sec.gov/Archives/edgar/data/789019/000095017024087843/msft-20240630.htm"]
+  },
+  {
+    "id": "msft-income-2025",
+    "question": "What was MSFT's net income in fiscal 2025, in millions of US dollars?",
+    "reference": "Microsoft's net income in fiscal 2025 was 101,832 million US dollars.",
+    "sources": ["https://www.sec.gov/Archives/edgar/data/789019/000095017025100235/msft-20250630.htm"]
+  },
+  {
+    "id": "msft-operating-2025",
+    "question": "What was MSFT's operating income in fiscal 2025, in millions of US dollars?",
+    "reference": "Microsoft's operating income in fiscal 2025 was 128,528 million US dollars.",
+    "sources": ["https://www.sec.gov/Archives/edgar/data/789019/000095017025100235/msft-20250630.htm"]
+  },
+  {
+    "id": "msft-revenue-comparison",
+    "question": "Compare MSFT's total revenue in fiscal 2024 and fiscal 2025, in millions of US dollars.",
+    "reference": "Microsoft's revenue increased from 245,122 million US dollars in fiscal 2024 to 281,724 million US dollars in fiscal 2025, an increase of 36,602 million US dollars, or approximately 14.9%.",
+    "sources": [
+      "https://www.sec.gov/Archives/edgar/data/789019/000095017024087843/msft-20240630.htm",
+      "https://www.sec.gov/Archives/edgar/data/789019/000095017025100235/msft-20250630.htm"
+    ]
+  }
+]

@@ -27,6 +27,9 @@ data/processed/*
 !data/processed/.gitkeep
 mlruns/
 mlartifacts/
+mlflow.db
+mlflow.db-*
+eval/results/
 
 # OS & IDEs
 .DS_Store

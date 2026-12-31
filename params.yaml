@@ -1,0 +1,11 @@
+ingestion:
+  ticker: MSFT
+  form_type: 10-K
+  years: [2024, 2025]
+chunking:
+  chunk_size: 1200
+  chunk_overlap: 150
+  max_table_chars: 2000
+indexing:
+  embedding_model: BAAI/bge-small-en-v1.5
+  batch_size: 64
